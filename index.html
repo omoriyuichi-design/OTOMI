@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>Untitled</title>
+    
+
+  </head>
+    
+  <body>
+  <!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>東方風STG 完全版 v7</title>
+<style>
+  body { margin:0; overflow:hidden; background:black; font-family:monospace; color:white; }
+  canvas { display:block; margin:0 auto; background:black; }
+</style>
+</head>
+<body>
+<canvas id="game" width="480" height="640"></canvas>
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height;
+let keys = {};
+document.addEventListener("keydown", e => keys[e.key] = true);
+document.addEventListener("keyup", e => keys[e.key] = false);
+
+// === ゲームオブジェクト ===
+let player, bullets, enemyBullets, bombs, stars, enemy, enemies;
+let invincibleTimer, bombCount, score, stage, stageTimer, phase;
+
+function init(){
+  player = { x:W/2, y:H-60, speed:3, alive:true, bombing:false };
+  bullets = [];
+  enemyBullets = [];
+  bombs = [];
+  stars = Array.from({length:80},()=>({x:Math.random()*W, y:Math.random()*H, s:Math.random()*2+1}));
+  enemies = [];
+  enemy = null;
+  invincibleTimer=0;
+  bombCount=4;
+  score=0;
+  stage=1;
+  stageTimer=0;
+  phase = "stage";
+}
+init();
+
+// === ユーティリティ ===
+function circle(x,y,r,color){
+  ctx.beginPath();
+  ctx.arc(x,y,r,0,Math.PI*2);
+  ctx.fillStyle=color;
+  ctx.fill();
+}
+function drawStar(x, y, r, color){
+  const spikes = 5;
+  const step = Math.PI / spikes;
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  for (let i = 0; i < spikes; i++) {
+    ctx.lineTo(x + Math.cos((i * 2) * step - Math.PI/2) * r, y + Math.sin((i * 2) * step - Math.PI/2) * r);
+    ctx.lineTo(x + Math.cos((i * 2 + 1) * step - Math.PI/2) * r / 2, y + Math.sin((i * 2 + 1) * step - Math.PI/2) * r / 2);
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+function collide(a,b,r){ return (a.x-b.x)**2+(a.y-b.y)**2<r*r; }
+
+// === ボス弾幕 ===
+function pattern1(){
+  enemy.angle+=5;
+  for(let i=0;i<360;i+=40){
+    let rad=(i+enemy.angle)*Math.PI/180;
+    enemyBullets.push({x:enemy.x,y:enemy.y,vx:Math.cos(rad)*2,vy:Math.sin(rad)*2,size:6,color:"red",shape:"star"});
+  }
+}
+function pattern2(){
+  enemy.angle+=5;
+  for(let i=0;i<5;i++){
+    let rad=enemy.angle*Math.PI/180+i*72*Math.PI/180;
+    enemyBullets.push({x:enemy.x,y:enemy.y,vx:Math.cos(rad)*2.5,vy:Math.sin(rad)*2.5,size:7,color:"yellow",shape:"star"});
+    let rad2=rad+Math.PI/36;
+    enemyBullets.push({x:enemy.x,y:enemy.y,vx:Math.cos(rad2)*1.8,vy:Math.sin(rad2)*1.8,size:5,color:"orange",shape:"circle"});
+  }
+}
+function pattern3(){
+  enemy.angle+=10;
+  for(let i=-3;i<=3;i++){
+    let rad=(enemy.angle+i*10)*Math.PI/180;
+    enemyBullets.push({x:enemy.x+i*10,y:enemy.y,vx:Math.cos(rad)*3,vy:Math.sin(rad)*3,size:8,color:"deeppink",shape:"star"});
+  }
+}
+
+// === メインループ ===
+let frame=0;
+function update(){
+  frame++; stageTimer++;
+
+  // 背景
+  ctx.fillStyle="rgba(0,0,0,0.3)";
+  ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="white";
+  for(let s of stars){ s.y+=s.s*0.5; if(s.y>H){ s.y=0; s.x=Math.random()*W; } ctx.fillRect(s.x,s.y,s.s,s.s); }
+
+  // プレイヤー移動
+  if(player.alive){
+    if(keys["ArrowLeft"]&&player.x>10) player.x-=player.speed;
+    if(keys["ArrowRight"]&&player.x<W-10) player.x+=player.speed;
+    if(keys["ArrowUp"]&&player.y>10) player.y-=player.speed;
+    if(keys["ArrowDown"]&&player.y<H-10) player.y+=player.speed;
+  }
+
+  // 自機ショット（青い星弾）
+  if(frame % 3 === 0 && player.alive){
+    let spread = [ -15, -7, 0, 7, 15 ];
+    for(let a of spread){
+      let rad = a * Math.PI / 180;
+      bullets.push({ 
+        x: player.x, 
+        y: player.y - 10, 
+        vx: Math.sin(rad) * 2, 
+        vy: -6, 
+        dmg: 2, 
+        color: "deepskyblue", 
+        shape: "star"
+      });
+    }
+  }
+
+  // ボム
+  if((keys["z"]||keys["Z"])&&!player.bombing && bombCount>0 && player.alive){
+    player.bombing=true;
+    bombs.push({timer:60});
+    bombCount--;
+    enemyBullets=[];
+    if(enemy) enemy.hp-=50;
+    for(let e of enemies) e.alive=false;
+    setTimeout(()=>player.bombing=false,1000);
+  }
+
+  // プレイヤー弾更新
+  bullets=bullets.filter(b=>{
+    b.x+=b.vx; b.y+=b.vy;
+    if(b.y<0) return false;
+    if(b.shape==="star") drawStar(b.x,b.y,3,b.color);
+    else circle(b.x,b.y,3,b.color);
+    if(enemy && enemy.alive && collide(b,enemy,20)){
+      enemy.hp-=b.dmg||1;
+      score+=10;
+      return false;
+    }
+    return true;
+  });
+
+  // === ステージフェーズ ===
+  if(phase === "stage"){
+    if(frame % 50 === 0 && enemies.length < 3){
+      enemies.push({
+        x: Math.random() * (W-40) + 20,
+        y: -20,
+        vx: (Math.random() - 0.5) * 1.2,
+        vy: 2,
+        angle: Math.random() * 360,
+        alive: true
+      });
+    }
+
+    enemies = enemies.filter(e=>{
+      if(!e.alive) return false;
+      if(stage === 1){ e.y += e.vy; }
+      else if(stage === 2){ e.angle += 5; e.x += Math.sin(e.angle * Math.PI/180) * 3; e.y += e.vy; }
+      else if(stage === 3){ let dx = player.x - e.x; let dy = player.y - e.y; let len = Math.sqrt(dx*dx+dy*dy); e.x += (dx/len) * 2.5; e.y += (dy/len) * 2.5; }
+      if(e.y > H+20) return false;
+      circle(e.x, e.y, 12, "lime");
+
+      for(let b of bullets){
+        if(collide(e,b,12)){ e.alive = false; b.y = -999; score += 20; }
+      }
+
+      if(frame % 50 === 0){
+        let color = stage===1?"red":stage===2?"magenta":"purple";
+        enemyBullets.push({x:e.x, y:e.y, vx:0, vy:3, size:4, color, shape:"circle"});
+      }
+      return true;
+    });
+
+    if(stageTimer > 1800){
+      phase = "boss";
+      enemies = [];
+      enemy = { x:W/2, y:100, hp:200+stage*300, angle:0, alive:true };
+      stageTimer = 0;
+    }
+
+  } else if(phase === "boss"){
+    if(enemy && enemy.alive){
+      if(stage===1 && stageTimer%15===0) pattern1();
+      if(stage===2 && stageTimer%15===0) pattern2();
+      if(stage===3 && stageTimer%12===0) pattern3();
+      drawStar(enemy.x,enemy.y,20,"yellow");
+      ctx.fillStyle="white";
+      ctx.fillRect(50,20,380,8);
+      ctx.fillStyle="red";
+      ctx.fillRect(50,20,enemy.hp/900*380,8);
+      if(enemy.hp<=0){ enemy.alive=false; phase = "clear"; stageTimer=0; }
+    }
+
+  } else if(phase === "clear"){
+    ctx.fillStyle="white";
+    ctx.font="32px monospace";
+    ctx.fillText("STAGE "+stage+" CLEAR!",W/2-130,H/2);
+    if(stageTimer>120){
+      if(stage < 3){ stage++; phase="stage"; stageTimer=0; enemy=null; }
+      else { phase="end"; }
+    }
+
+  } else if(phase === "end"){
+    ctx.fillStyle="white";
+    ctx.font="36px monospace";
+    ctx.fillText("ALL CLEAR!!",W/2-100,H/2);
+    ctx.font="20px monospace";
+    ctx.fillText("Press ENTER to RESTART",W/2-140,H/2+60);
+    if(keys["Enter"]) init();
+  }
+
+  // 敵弾描画
+  enemyBullets=enemyBullets.filter(b=>{
+    b.x+=b.vx; b.y+=b.vy;
+    if(b.x<0||b.x>W||b.y<0||b.y>H) return false;
+    if(b.shape==="star") drawStar(b.x,b.y,b.size||5,b.color);
+    else circle(b.x,b.y,b.size||4,b.color);
+    return true;
+  });
+
+  // プレイヤー描画
+  if(invincibleTimer>0){
+    if(Math.floor(frame/5)%2===0) drawStar(player.x,player.y,10,"rgba(100,200,255,0.4)");
+    invincibleTimer--;
+  } else if(player.alive){
+    drawStar(player.x,player.y,10,"deepskyblue");
+  }
+
+  // 当たり判定
+  if(player.alive && invincibleTimer===0){
+    for(let b of enemyBullets){ if(collide(player,b,10)){ player.alive=false; break; } }
+  }
+
+  // 復活
+  if(!player.alive && phase!=="end"){
+    ctx.font="24px monospace";
+    ctx.fillText("CONTINUE? (Enter)",W/2-100,H/2);
+    if(keys["Enter"]){ player.alive=true; player.x=W/2; player.y=H-60; invincibleTimer=180; enemyBullets=[]; }
+  }
+
+  // ボム描画
+  for(let b of bombs){
+    b.timer--;
+    ctx.beginPath();
+    ctx.arc(player.x,player.y,(60-b.timer)*6,0,Math.PI*2);
+    ctx.strokeStyle="rgba(0,200,255,0.5)";
+    ctx.lineWidth=4; ctx.stroke();
+  }
+  bombs=bombs.filter(b=>b.timer>0);
+
+  // UI
+  ctx.fillStyle="white";
+  ctx.font="16px monospace";
+  ctx.fillText("SCORE:"+score,10,H-10);
+  ctx.fillText("BOMBS:"+bombCount,W-120,H-10);
+  ctx.fillText("STAGE:"+stage,W/2-40,40);
+
+  requestAnimationFrame(update);
+}
+update();
+</script>
+</body>
+</html>
+    
+  </body>
+  
+</html>
